@@ -11,7 +11,6 @@
     "postinstall": "nuxt prepare"
   },
   "devDependencies": {
-    "@sentry/nuxt": "^11.16.0",
     "@types/node": "^26.6.6",
     "nuxt": "^4.7.0",
     "tslog": "^5.5.0",

@@ -46,7 +46,7 @@ Security and upstream APIs:
 - API routes call `enforceOrigin`. It limits casual cross-site use and is not authentication.
 - Upstream responses can be missing fields, empty or slow. A failed alerts lookup must not fail the weather request.
 - Watch for changes that multiply upstream requests and risk rate limits.
-- Never log or send to Sentry request bodies, headers, user info or precise locations.
+- Never log request bodies, headers, user info or precise locations.
 
 Data correctness:
 
