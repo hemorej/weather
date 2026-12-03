@@ -6,6 +6,10 @@ import { randomBytes } from 'node:crypto'
  * deliberately left alone, so markup injected there never receives the nonce.
  */
 export default defineNitroPlugin((nitroApp) => {
+  // The browser SDK posts errors to the DSN's host.
+  const dsn = process.env.NUXT_PUBLIC_SENTRY_DSN || process.env.SENTRY_DSN
+  const errorHost = dsn && URL.canParse(dsn) ? ` ${new URL(dsn).origin}` : ''
+
   // The Vite dev server needs inline scripts, eval and websockets.
   if (import.meta.dev) return
 
@@ -24,7 +28,7 @@ export default defineNitroPlugin((nitroApp) => {
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data:",
       "font-src 'self'",
-      "connect-src 'self'",
+      `connect-src 'self'${errorHost}`,
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
