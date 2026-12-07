@@ -11,7 +11,7 @@ everything specific to this app. Facts as of 2026-10-23.
 | Domain | `weather.jerome-arfouche.ca` (`www.` → apex, port 80 → https) |
 | Stack | Nuxt 4 / Nitro (`node server/index.mjs`) behind nginx; no database |
 | Process | supervisor program `daemon-916152`, `user=forge`, **port 9000**, log `/home/forge/.forge/daemon-916152.log` |
-| Site root | `/home/forge/weather.jerome-arfouche.ca/current/` → `releases/<id>/`, 4 releases kept (`deploy.conf`); nginx serves `current/.output/public` and proxies the rest to `0.0.0.0:9000` |
+| Site root | `/home/forge/weather/current/` → `releases/<id>/`, 4 releases kept (`deploy.conf`); nginx serves `current/.output/public` and proxies the rest to `0.0.0.0:9000` |
 | Forge site id | `3266687` |
 | TLS | Let's Encrypt via certbot (webroot `/home/forge/.letsencrypt`), renewed by `certbot.timer`; certificate in `/etc/letsencrypt/live/weather.jerome-arfouche.ca/` |
 | Runs as | `forge` |
@@ -22,17 +22,15 @@ everything specific to this app. Facts as of 2026-10-23.
 |---|---|---|
 | `deploy.conf` | This app's settings for the shared `/usr/local/bin/deploy` script (`/etc/deploy/apps/weather.conf`) | By hand, as root; `./snapshot.sh` flags drift |
 | `secrets.list` | Keys the DigitalOcean secret `weather` must hold (names only) | Read by the deploy job |
-| `forge_deploy.sh` | The old Forge deploy script. Not used since the SSH deploy; kept only so the Forge deploy can be restored until the site is removed from Forge | — |
 | `nginx.conf` | The vhost (`/etc/nginx/sites-available/weather.jerome-arfouche.ca`) | By hand; `./snapshot.sh` flags drift |
 | `supervisord.conf` | The Nitro daemon (`/etc/supervisor/conf.d/daemon-916152.conf`) | Created by Forge's *Daemons* page; `./snapshot.sh` flags drift |
-| `forge-conf/` | Forge-generated includes, read-only reference. `site.conf` holds the `proxy_pass http://0.0.0.0:9000`, headers and the `.`-file deny rule | Refreshed by `./snapshot.sh` — except `before/ssl_redirect.conf` (hand-edited to `include snippets/http-redirect.conf`) and `before/redirect.conf` (hand-edited to the certbot certificate paths), which are `check` files: Forge may regenerate them, re-apply if `./snapshot.sh` shows DRIFT |
 | `env.example` | Names of the variables in the server-side `.env` (rendered from the secret at deploy time) | — |
 | `manifest`, `snapshot.sh` | What to compare with the server, and the script | `./snapshot.sh` |
 
 ## Server layout
 
 ```
-/home/forge/weather.jerome-arfouche.ca/
+/home/forge/weather/
   .env                       rendered by the deploy from the DO secret `weather` (0600); the supervisor program sources it
   current -> releases/<id>
   releases/<id>/
@@ -40,8 +38,8 @@ everything specific to this app. Facts as of 2026-10-23.
       public/fonts -> /mnt/data-volume/weatherfonts   (link created by the deploy: `LINKS` in deploy.conf)
 ```
 
-The block volume only holds the fonts (`/mnt/data-volume/weatherfonts`, ~120 KB). Releases from before the SSH deploy
-(numeric Forge ids) are pruned like the others; the deploy orders releases by modification time.
+The block volume only holds the fonts (`/mnt/data-volume/weatherfonts`, ~120 KB). The old Forge
+site directory `/home/forge/weather.jerome-arfouche.ca/` is unused after the cutover and can be deleted.
 
 ## Deploy
 
@@ -64,19 +62,18 @@ then run the CI workflow on `main` (Actions → CI → Run workflow) — the new
 `nginx.conf` is the only app with rate limiting switched on: `limit_req zone=weather_api burst=60 nodelay`
 (zone declared in `~/Code/util/infra/nginx/conf.d/rate-limits.conf`, 20 req/min per IP) — it exists to blunt
 abuse of `/api/*`, each call of which fires several billed upstream requests. It serves `/_nuxt/` and `/fonts/`
-with `gzip_static` and `expires 1y; immutable`, and includes `forge-conf/3266687/site.conf` for the proxy.
+with `gzip_static` and `expires 1y; immutable`, and proxies the rest to the Nitro process (the block that used to be Forge's `site.conf`).
 Bot rules come from `snippets/bot-mitigation.conf`.
 
 ## TLS (certbot)
 
-The certificate covers `weather.jerome-arfouche.ca` and `www.weather.jerome-arfouche.ca` (the `www` server in
-`forge-conf/before/redirect.conf` uses it too). Certbot renews through the webroot `/home/forge/.letsencrypt`, served
+The certificate covers `weather.jerome-arfouche.ca` and `www.weather.jerome-arfouche.ca` (the `www` redirect server in
+`nginx.conf` uses it too). Certbot renews through the webroot `/home/forge/.letsencrypt`, served
 by the `^~ /.well-known/acme-challenge/` location in `nginx.conf` (`root`, so tokens live under
 `.well-known/acme-challenge/`), and reloads nginx through a deploy hook. HSTS is on for this host, so a lapsed
 certificate locks visitors out: watch `certbot renew --dry-run` and an SSL-expiry monitor.
 
-Setup (as root, once; install `nginx.conf` first so the challenge location exists, then switch to the new
-certificate by installing the two files again):
+Setup (as root, once; the vhost's challenge location must exist first):
 
 ```bash
 certbot certonly --webroot -w /home/forge/.letsencrypt \
@@ -85,10 +82,11 @@ certbot certonly --webroot -w /home/forge/.letsencrypt \
 certbot renew --dry-run
 ```
 
-Forge's renewal job for this site (`/etc/cron.d/letsencrypt-renew-domain-1768515`, script
-`/root/.letsencrypt-renew/3566921`) is removed after cutover; it would otherwise rewrite the vhost's certificate paths.
+Forge's renewal job for this site (`/etc/cron.d/letsencrypt-renew-domain-1768515`) was removed after the cutover.
 
-## Leaving Forge — what needs a new owner
+## Leaving Forge — done
 
-- **vhost includes** — inline `forge-conf/3266687/site.conf` and the redirects, drop the `# FORGE …` lines.
-- **The daemon** — `supervisord.conf` is an ordinary supervisor program and stays as is.
+The vhost is self-contained: Forge's `site.conf` (the proxy block, headers and dotfile rule) and the two `before/`
+redirect servers are inlined in `nginx.conf`, and the site directory is our own (`/home/forge/weather`), so deleting
+the site in Forge removes nothing this app needs. The supervisor program `daemon-916152` stays as it is. The error log
+keeps the name `/var/log/nginx/3266687-error.log` because Vector and logrotate (`forge-3266687`) match on it.
