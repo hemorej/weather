@@ -13,7 +13,7 @@ everything specific to this app. Facts as of 2026-10-23.
 | Process | supervisor program `daemon-916152`, `user=forge`, **port 9000**, log `/home/forge/.forge/daemon-916152.log` |
 | Site root | `/home/forge/weather.jerome-arfouche.ca/current/` → `releases/<id>/`, 4 releases kept (`deploy.conf`); nginx serves `current/.output/public` and proxies the rest to `0.0.0.0:9000` |
 | Forge site id | `3266687` |
-| TLS | Let's Encrypt via Forge, renewed Mon 10:28 (`/root/.letsencrypt-renew/3566921`) |
+| TLS | Let's Encrypt via certbot (webroot `/home/forge/.letsencrypt`), renewed by `certbot.timer`; certificate in `/etc/letsencrypt/live/weather.jerome-arfouche.ca/` |
 | Runs as | `forge` |
 
 ## Files here
@@ -25,7 +25,7 @@ everything specific to this app. Facts as of 2026-10-23.
 | `forge_deploy.sh` | The old Forge deploy script. Not used since the SSH deploy; kept only so the Forge deploy can be restored until the site is removed from Forge | — |
 | `nginx.conf` | The vhost (`/etc/nginx/sites-available/weather.jerome-arfouche.ca`) | By hand; `./snapshot.sh` flags drift |
 | `supervisord.conf` | The Nitro daemon (`/etc/supervisor/conf.d/daemon-916152.conf`) | Created by Forge's *Daemons* page; `./snapshot.sh` flags drift |
-| `forge-conf/` | Forge-generated includes, read-only reference. `site.conf` holds the `proxy_pass http://0.0.0.0:9000`, headers and the `.`-file deny rule | Refreshed by `./snapshot.sh` — except `before/ssl_redirect.conf`, hand-edited to `include snippets/http-redirect.conf` (bot rules before the 80 → 443 redirect), so it is a `check` file: Forge may regenerate it, re-apply if `./snapshot.sh` shows DRIFT |
+| `forge-conf/` | Forge-generated includes, read-only reference. `site.conf` holds the `proxy_pass http://0.0.0.0:9000`, headers and the `.`-file deny rule | Refreshed by `./snapshot.sh` — except `before/ssl_redirect.conf` (hand-edited to `include snippets/http-redirect.conf`) and `before/redirect.conf` (hand-edited to the certbot certificate paths), which are `check` files: Forge may regenerate them, re-apply if `./snapshot.sh` shows DRIFT |
 | `env.example` | Names of the variables in the server-side `.env` (rendered from the secret at deploy time) | — |
 | `manifest`, `snapshot.sh` | What to compare with the server, and the script | `./snapshot.sh` |
 
@@ -67,9 +67,28 @@ abuse of `/api/*`, each call of which fires several billed upstream requests. It
 with `gzip_static` and `expires 1y; immutable`, and includes `forge-conf/3266687/site.conf` for the proxy.
 Bot rules come from `snippets/bot-mitigation.conf`.
 
+## TLS (certbot)
+
+The certificate covers `weather.jerome-arfouche.ca` and `www.weather.jerome-arfouche.ca` (the `www` server in
+`forge-conf/before/redirect.conf` uses it too). Certbot renews through the webroot `/home/forge/.letsencrypt`, served
+by the `^~ /.well-known/acme-challenge/` location in `nginx.conf` (`root`, so tokens live under
+`.well-known/acme-challenge/`), and reloads nginx through a deploy hook. HSTS is on for this host, so a lapsed
+certificate locks visitors out: watch `certbot renew --dry-run` and an SSL-expiry monitor.
+
+Setup (as root, once; install `nginx.conf` first so the challenge location exists, then switch to the new
+certificate by installing the two files again):
+
+```bash
+certbot certonly --webroot -w /home/forge/.letsencrypt \
+  -d weather.jerome-arfouche.ca -d www.weather.jerome-arfouche.ca \
+  --deploy-hook 'systemctl reload nginx' -m <email> --agree-tos
+certbot renew --dry-run
+```
+
+Forge's renewal job for this site (`/etc/cron.d/letsencrypt-renew-domain-1768515`, script
+`/root/.letsencrypt-renew/3566921`) is removed after cutover; it would otherwise rewrite the vhost's certificate paths.
+
 ## Leaving Forge — what needs a new owner
 
 - **vhost includes** — inline `forge-conf/3266687/site.conf` and the redirects, drop the `# FORGE …` lines.
 - **The daemon** — `supervisord.conf` is an ordinary supervisor program and stays as is.
-- **TLS** — Forge-managed `ssl_certificate` paths (`/etc/nginx/ssl/domains/1768515/<cert-id>/`), rewritten on every
-  renewal; keep `/.well-known/acme-challenge/` served from `/home/forge/.letsencrypt/`.
