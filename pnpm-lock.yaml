@@ -9,7 +9,7 @@ overrides:
   '@vitejs/devtools': '-'
   '@vitejs/devtools-kit': '-'
   minimatch@10: ^11.0.1
-  tar@7: ^8.0.4
+  tar@7: ^8.1.4
 
 importers:
 
@@ -2542,8 +2542,8 @@ packages:
   tar-stream@3.3.0:
     resolution: {integrity: sha512-rQZZfW2Q4YDCFJyP8KFDG+gfMzcOHaMYq0gb9jzH2gsK0P5qXVpu+UoKE1qaZcs3/R6QVkJr2228nlZoM1V5PA==}
 
-  tar@8.1.2:
-    resolution: {integrity: sha512-yzdgDKPqRFlEYBtTJVP91hT2zyTwadRzAALlGccmGhNYucV2iJyShQLTdSAh/YY9efLmjNjkktsvAwhVg6Sifw==}
+  tar@8.1.4:
+    resolution: {integrity: sha512-ECla8hXoVFtWxeDk4vZe7841EcAwLBP+W6YqKHZ95O+GEiyw5xI94UF6fKe4jTg+fa+njyf2iaBLtpn3zzPx/g==}
     engines: {node: '>=22'}
 
   teex@1.0.1:
@@ -3360,7 +3360,7 @@ snapshots:
       node-fetch: 2.7.0
       nopt: 8.1.0
       semver: 7.8.6
-      tar: 8.1.2
+      tar: 8.1.4
     transitivePeerDependencies:
       - encoding
       - supports-color
@@ -5800,7 +5800,7 @@ snapshots:
       - bare-buffer
       - react-native-b4a
 
-  tar@8.1.2: {}
+  tar@8.1.4: {}
 
   teex@1.0.1:
     dependencies:
