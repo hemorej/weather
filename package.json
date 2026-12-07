@@ -12,14 +12,14 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "nuxt": "^4.7.0",
+    "nuxt": "^4.7.1",
     "tslog": "^5.5.0",
     "typescript": "^5.5.0",
-    "vue": "^3.5.46",
+    "vue": "^3.5.47",
     "vue-tsc": "^3.3.14"
   },
   "packageManager": "pnpm@11.9.0",
   "dependencies": {
-    "@sentry/nuxt": "^11.21.0"
+    "@sentry/nuxt": "^11.23.0"
   }
 }
