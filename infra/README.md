@@ -11,7 +11,7 @@ everything specific to this app. Facts as of 2026-10-23.
 | Domain | `weather.jerome-arfouche.ca` (`www.` → apex, port 80 → https) |
 | Stack | Nuxt 4 / Nitro (`node server/index.mjs`) behind nginx; no database |
 | Process | supervisor program `daemon-916152`, `user=forge`, **port 9000**, log `/home/forge/.forge/daemon-916152.log` |
-| Site root | `/home/forge/weather/current/` → `releases/<id>/`, 4 releases kept (`deploy.conf`); nginx serves `current/.output/public` and proxies the rest to `0.0.0.0:9000` |
+| Site root | `/home/forge/weather/current/` → `releases/<id>/`, 4 releases kept (`deploy.conf`); nginx serves `current/.output/public` and proxies the rest to `127.0.0.1:9000` |
 | Forge site id | `3266687` |
 | TLS | Let's Encrypt via certbot (webroot `/home/forge/.letsencrypt`), renewed by `certbot.timer`; certificate in `/etc/letsencrypt/live/weather.jerome-arfouche.ca/` |
 | Runs as | `forge` |
