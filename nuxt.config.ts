@@ -1,24 +1,6 @@
 export default defineNuxtConfig({
   devtools: { enabled: false },
 
-  modules: ['@sentry/nuxt/module'],
-
-  // Error reporting through the Sentry SDK (Better Stack accepts its protocol).
-  // Runtime init is in sentry.{client,server}.config.ts and does nothing without a DSN.
-  sentry: {
-    // No sourcemap upload, and no build-time rewriting of dependencies (it broke `pg`).
-    sourcemaps: { disable: true },
-    buildTimeInstrumentation: false,
-  },
-
-  runtimeConfig: {
-    // A DSN is write-only by design; the browser SDK needs it.
-    // Override at runtime with NUXT_PUBLIC_SENTRY_DSN.
-    public: {
-      sentry: { dsn: process.env.SENTRY_DSN },
-    },
-  },
-
   app: {
     head: {
       title: 'Weather',

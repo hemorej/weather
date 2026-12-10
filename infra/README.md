@@ -89,4 +89,4 @@ Forge's renewal job for this site (`/etc/cron.d/letsencrypt-renew-domain-1768515
 The vhost is self-contained: Forge's `site.conf` (the proxy block, headers and dotfile rule) and the two `before/`
 redirect servers are inlined in `nginx.conf`, and the site directory is our own (`/home/forge/weather`), so deleting
 the site in Forge removes nothing this app needs. The supervisor program `daemon-916152` stays as it is. The error log
-keeps the name `/var/log/nginx/3266687-error.log` because Vector and logrotate (`forge-3266687`) match on it.
+keeps the name `/var/log/nginx/3266687-error.log` because logrotate (`forge-3266687`) matches on it.
