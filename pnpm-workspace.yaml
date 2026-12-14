@@ -11,8 +11,10 @@ allowBuilds:
 minimumReleaseAge: 4320
 # Exceptions for packages where we need to react fast (e.g. security
 # patches you've manually verified): add the package name here.
-# minimumReleaseAgeExclude:
-#   - some-package
+# Remove these once the releases are older than minimumReleaseAge.
+minimumReleaseAgeExclude:
+  - seroval@1.8.9 # GHSA-HVVJ-998M-Q27W, GHSA-MC89-MJGG-27F6, GHSA-Q868-9W96-9J6P
+  - node-forge@1.4.5 # 16 forge GHSAs, see digitalbazaar/forge advisories
 
 # Security overrides for transitive deps flagged by Dependabot.
 # Remove once nuxt pulls in patched versions.
@@ -21,6 +23,8 @@ overrides:
   '@vitejs/devtools': '-'
   '@vitejs/devtools-kit': '-'
   minimatch@10: '^11.0.1'
+  seroval: '~1.8.9'
+  node-forge: '1.4.5'
   # tar 7.x has unpatched CVEs. @mapbox/node-pre-gyp still asks for ^7 and calls
   # APIs that 8.x removed; only safe while nothing runs its archive commands.
   'tar@7': '^8.1.6'
