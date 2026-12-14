@@ -11,12 +11,12 @@
     "postinstall": "nuxt prepare"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "nuxt": "^4.7.1",
-    "tslog": "^5.5.0",
+    "tslog": "^5.5.1",
     "typescript": "^5.5.0",
     "vue": "^3.5.47",
-    "vue-tsc": "^3.3.14"
+    "vue-tsc": "^3.4.1"
   },
   "packageManager": "pnpm@11.9.0"
 }
