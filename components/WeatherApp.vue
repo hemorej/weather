@@ -198,6 +198,13 @@ const CONDITION_LABELS: Record<string, string> = {
   storm: 'Thunderstorm', snow: 'Snow', fog: 'Fog',
 }
 
+// Header label, keyed by conditionCode (the icon-keyed map above is for tooltips).
+const HEADER_CONDITION_LABELS: Record<string, string> = {
+  clear: 'Clear', partly: 'Partly cloudy', cloudy: 'Overcast', fog: 'Fog',
+  drizzle: 'Drizzle', rain: 'Rain', freezingRain: 'Freezing rain',
+  snow: 'Snow', storm: 'Thunderstorm',
+}
+
 // The daily conditionCode is derived from Open-Meteo's WMO weather_code, which
 // can disagree with its own precipitation_probability_max (e.g. "cloudy" on a
 // day that's 100% likely to rain). Above the threshold, force the rain icon so
@@ -207,6 +214,20 @@ function dailyIconName(d: WeatherDaily): string {
   if (d.precip >= 50 && dry.includes(d.conditionCode)) return 'rain'
   return condIconName(d.conditionCode, false)
 }
+
+// Current condition, or the selected future day's forecast. Hidden while loading
+// or while the city is being edited.
+const headerConditionLabel = computed(() => {
+  const w = weatherData.value
+  if (!w || loading.value || editingCity.value) return ''
+  const i = selectedDayIdx.value
+  let code = w.current.conditionCode
+  if (i !== null && i !== todayDailyIdx.value && w.daily[i]) {
+    const d = w.daily[i]
+    code = d.precip >= 50 && ['clear', 'partly', 'cloudy', 'fog'].includes(d.conditionCode) ? 'rain' : d.conditionCode
+  }
+  return HEADER_CONDITION_LABELS[code] ?? ''
+})
 
 // ── Weather fetch (cache-first, 10-min TTL) ───────────────────────────────────
 async function loadWeather(loc: GeoLocation) {
@@ -492,7 +513,10 @@ onBeforeUnmount(() => window.removeEventListener('resize', applyZoom))
               </template>
             </div>
 
-            <div v-if="feelsLikeMode" class="feels-like-tag" style="margin-top:auto;">Feels like</div>
+            <div v-if="!editingCity && (feelsLikeMode || headerConditionLabel)" class="header-foot">
+              <div v-if="feelsLikeMode" class="feels-like-tag">Feels like</div>
+              <div v-if="headerConditionLabel" class="current-condition">{{ headerConditionLabel }}</div>
+            </div>
           </div>
         </div>
 
@@ -788,6 +812,24 @@ onBeforeUnmount(() => window.removeEventListener('resize', applyZoom))
   transition: color .15s ease;
 }
 .temp-btn:disabled { cursor: default; }
+
+.header-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+  padding-bottom: 6px; /* optical: lands on the temperature's baseline */
+}
+
+.current-condition {
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--fg-secondary);
+}
+.header-foot:has(.feels-like-tag) .current-condition { font-size: 15px; }
+.header-foot:has(.feels-like-tag) .feels-like-tag { font-size: 10px; }
 
 .feels-like-tag {
   font-size: 11px;
