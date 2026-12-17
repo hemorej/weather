@@ -11,10 +11,6 @@ allowBuilds:
 minimumReleaseAge: 4320
 # Exceptions for packages where we need to react fast (e.g. security
 # patches you've manually verified): add the package name here.
-# Remove these once the releases are older than minimumReleaseAge.
-minimumReleaseAgeExclude:
-  - seroval@1.8.9 # GHSA-HVVJ-998M-Q27W, GHSA-MC89-MJGG-27F6, GHSA-Q868-9W96-9J6P
-  - node-forge@1.4.5 # 16 forge GHSAs, see digitalbazaar/forge advisories
 
 # Security overrides for transitive deps flagged by Dependabot.
 # Remove once nuxt pulls in patched versions.
