@@ -14,6 +14,7 @@ minimumReleaseAge: 4320
 
 # Security overrides for transitive deps flagged by Dependabot.
 # Remove once nuxt pulls in patched versions.
+  - 'seroval@1.8.10' # GHSA-973r-whhp-p5hg; provenance-attested (GitHub Actions); remove after 2026-12-24
 
 overrides:
   # GHSA-x3pc-7mcg-p4r2: fixed in 11.0.14. Remove once parents resolve >=11.0.14 on their own.
@@ -25,7 +26,7 @@ overrides:
   '@vitejs/devtools': '-'
   '@vitejs/devtools-kit': '-'
   minimatch@10: '^11.0.1'
-  seroval: '~1.8.9'
+  seroval: '~1.8.10'
   node-forge: '1.4.5'
   # tar 7.x has unpatched CVEs. @mapbox/node-pre-gyp still asks for ^7 and calls
   # APIs that 8.x removed; only safe while nothing runs its archive commands.

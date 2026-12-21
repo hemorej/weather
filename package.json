@@ -15,8 +15,8 @@
     "nuxt": "^4.7.1",
     "tslog": "^5.5.1",
     "typescript": "^5.5.0",
-    "vue": "^3.5.47",
-    "vue-tsc": "^3.4.1"
+    "vue": "^3.5.48",
+    "vue-tsc": "^3.4.3"
   },
   "packageManager": "pnpm@11.9.0"
 }
