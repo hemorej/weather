@@ -14,6 +14,7 @@ minimumReleaseAge: 4320
 
 # Security overrides for transitive deps flagged by Dependabot.
 # Remove once nuxt pulls in patched versions.
+minimumReleaseAgeExclude:
   - 'seroval@1.8.10' # GHSA-973r-whhp-p5hg; provenance-attested (GitHub Actions); remove after 2026-12-24
 
 overrides:
