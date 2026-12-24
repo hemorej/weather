@@ -1,4 +1,4 @@
-import type { AlertSeverity, WeatherData, WeatherHourly, WeatherAlertDetail } from '~/types/weather'
+import type { AlertSeverity, WeatherCurrent, WeatherData, WeatherHourly, WeatherAlertDetail } from '~/types/weather'
 
 const OPEN_METEO = 'https://api.open-meteo.com/v1/forecast'
 const OPEN_METEO_AQI = 'https://air-quality-api.open-meteo.com/v1/air-quality'
@@ -49,8 +49,8 @@ interface OpenMeteoForecastResponse {
 
 interface OpenMeteoAQIResponse {
   utc_offset_seconds: number
-  current: { european_aqi: number }
-  hourly: { time: string[]; european_aqi: number[] }
+  current: { european_aqi: number | null }
+  hourly: { time: string[]; european_aqi: (number | null)[] }
 }
 
 interface GeoMetAlertFeature {
@@ -68,6 +68,59 @@ interface GeoMetAlertFeature {
 interface GeoMetAlertsResponse {
   features: GeoMetAlertFeature[]
 }
+
+// ── Upstream fetches (server-cached) ──────────────────────────────────────────
+
+/**
+ * Raw upstream responses are cached, not the shaped WeatherData, so "Now" is
+ * worked out per request and a failed source is never cached alongside good
+ * ones. Concurrent callers for the same place share one in-flight request.
+ * `swr` stays off: Nitro would otherwise serve an expired entry of any age.
+ * Storage is the size-bounded LRU mounted in nuxt.config.ts.
+ */
+function cachedUpstream<T>(name: string, maxAge: number, fn: (lat: string, lon: string) => Promise<T>) {
+  return defineCachedFunction(fn, {
+    name,
+    maxAge,
+    swr: false,
+    getKey: (lat: string, lon: string) => `${lat}_${lon}`,
+  })
+}
+
+// Timeouts use `signal` rather than ofetch's `timeout`, which stops counting
+// once headers arrive and so misses a stalled body. The signal covers retries too.
+const getForecast = cachedUpstream('forecast', 5 * 60, (lat, lon) =>
+  $fetch<OpenMeteoForecastResponse>(
+    `${OPEN_METEO}?latitude=${lat}&longitude=${lon}` +
+    `&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,is_day,precipitation_probability` +
+    `&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,precipitation_probability,is_day` +
+    `&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_probability_max` +
+    `&timezone=auto&forecast_days=11`,
+    {
+      retry: 1,
+      retryStatusCodes: [408, 500, 502, 503, 504], // not 429: retrying only digs deeper into the limit
+      signal: AbortSignal.timeout(8000),
+    },
+  ))
+
+const getAirQuality = cachedUpstream('air-quality', 5 * 60, (lat, lon) =>
+  $fetch<OpenMeteoAQIResponse>(
+    // 7 days is the API's maximum; later hours have no reading (aqi: null).
+    `${OPEN_METEO_AQI}?latitude=${lat}&longitude=${lon}&current=european_aqi&hourly=european_aqi&timezone=auto&forecast_days=7`,
+    { retry: 0, signal: AbortSignal.timeout(3000) },
+  ))
+
+// Canada-only for now. A small bbox around the point is enough to catch
+// any alert zone the location falls within (alert polygons are large
+// regional shapes), and the query is inherently empty outside Canada.
+const getAlerts = cachedUpstream('alerts', 2 * 60, (lat, lon) => {
+  const eps = 0.05
+  const bbox = [Number(lon) - eps, Number(lat) - eps, Number(lon) + eps, Number(lat) + eps].join(',')
+  return $fetch<GeoMetAlertsResponse>(`${GEOMET_ALERTS}?f=json&bbox=${bbox}`, {
+    retry: 0,
+    signal: AbortSignal.timeout(2000),
+  })
+})
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -136,7 +189,8 @@ function eaqiToFive(value: number): number {
   return 5
 }
 
-function aqiLabel(aqi: number): string {
+function aqiLabel(aqi: number | null): string {
+  if (aqi === null) return 'AQI'
   const labels: Record<number, string> = {
     1: 'Good',
     2: 'Fair',
@@ -150,16 +204,18 @@ function aqiLabel(aqi: number): string {
 /**
  * Matches each weather-hour timestamp to the closest available air-quality
  * reading — a safety net in case the two Open-Meteo models don't share an
- * identical hourly time grid for a given location.
+ * identical hourly time grid for a given location. Returns null when nothing
+ * lies within an hour (beyond the air-quality horizon, or the lookup failed).
  */
-function nearestAqi(dt: number, times: number[], values: number[]): number {
-  let bestIdx = 0
-  let bestDiff = Infinity
+function nearestAqi(dt: number, times: number[], values: (number | null)[]): number | null {
+  let bestIdx = -1
+  let bestDiff = 3601
   for (let i = 0; i < times.length; i++) {
     const diff = Math.abs(times[i]! - dt)
     if (diff < bestDiff) { bestDiff = diff; bestIdx = i }
   }
-  return eaqiToFive(values[bestIdx] ?? 0)
+  const value = values[bestIdx]
+  return value == null ? null : eaqiToFive(value)
 }
 
 /**
@@ -193,6 +249,36 @@ function severityFromRiskColour(colour: string | undefined): AlertSeverity {
   }
 }
 
+type AlertFields = Pick<WeatherCurrent, 'alertActive' | 'alertText' | 'alertSeverity' | 'alertDetails'>
+
+const NO_ALERTS: AlertFields = { alertActive: false, alertText: 'None', alertSeverity: 'severe', alertDetails: [] }
+
+function shapeAlerts(res: GeoMetAlertsResponse): AlertFields {
+  // status_en is CAP message lifecycle (issued/continued/ended), not a
+  // validity flag — an 'ended' (cancelled) alert can still carry a
+  // future expiration_datetime, so date-range filtering alone is unreliable.
+  const active = res.features.filter(f => f.properties.status_en !== 'ended')
+  if (!active.length) return NO_ALERTS
+
+  const alertDetails: WeatherAlertDetail[] = active.map(f => ({
+    event: f.properties.alert_name_en,
+    senderName: 'Environment Canada',
+    severity: severityFromRiskColour(f.properties.risk_colour_en),
+    start: Math.round(Date.parse(f.properties.validity_datetime) / 1000),
+    end: Math.round(Date.parse(f.properties.expiration_datetime) / 1000),
+    description: cleanAlertDescription(f.properties.alert_text_en) || 'No further details available.',
+  }))
+  return {
+    alertActive: true,
+    alertText: active[0]!.properties.alert_short_name_en ?? 'None',
+    alertSeverity: alertDetails.reduce<AlertSeverity>(
+      (worst, d) => (SEVERITY_RANK[d.severity] > SEVERITY_RANK[worst] ? d.severity : worst),
+      'moderate',
+    ),
+    alertDetails,
+  }
+}
+
 /** Shapes one Open-Meteo hourly array index into the app's WeatherHourly record. */
 function buildHourlyEntry(
   h: OpenMeteoHourly,
@@ -200,10 +286,11 @@ function buildHourlyEntry(
   dt: number,
   label: string,
   aqiDts: number[],
-  aqiValues: number[],
+  aqiValues: (number | null)[],
 ): WeatherHourly {
   return {
     dt,
+    day: h.time[idx]!.slice(0, 10), // upstream times are already city-local
     label,
     isNight: h.is_day[idx] === 0,
     temp: Math.round(h.temperature_2m[idx]!),
@@ -241,61 +328,43 @@ export default defineEventHandler(async (event): Promise<WeatherData> => {
     throw createError({ statusCode: 400, message: 'lat (-90 to 90) and lon (-180 to 180) required' })
   }
 
-  const forecastUrl = `${OPEN_METEO}?latitude=${lat}&longitude=${lon}` +
-    `&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,is_day,precipitation_probability` +
-    `&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,precipitation_probability,is_day` +
-    `&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_probability_max` +
-    `&timezone=auto&forecast_days=11`
-  const aqiUrl = `${OPEN_METEO_AQI}?latitude=${lat}&longitude=${lon}&current=european_aqi&hourly=european_aqi&timezone=auto`
+  // ~1 km precision, same as the client cache key, so nearby lookups share an entry.
+  const latKey = lat.toFixed(2)
+  const lonKey = lon.toFixed(2)
+
+  // Best effort: an alerts failure must not take down the forecast.
+  const alertsPromise = getAlerts(latKey, lonKey).then(shapeAlerts).catch((err): AlertFields => {
+    getLogger('weather').warn('weather.geomet_alerts_failed', {
+      requestId: event.context.requestId,
+      message: (err as Error)?.message,
+    })
+    return NO_ALERTS
+  })
+
+  // Also best effort: it only feeds one badge and one optional hourly metric.
+  const airQualityPromise = getAirQuality(latKey, lonKey).catch((err) => {
+    getLogger('weather').warn('weather.air_quality_failed', {
+      requestId: event.context.requestId,
+      status: err?.status,
+      message: (err as Error)?.message,
+    })
+    return null
+  })
 
   try {
-    const [forecast, aqi] = await Promise.all([
-      $fetch<OpenMeteoForecastResponse>(forecastUrl),
-      $fetch<OpenMeteoAQIResponse>(aqiUrl),
+    const [forecast, aqi, alerts] = await Promise.all([
+      getForecast(latKey, lonKey),
+      airQualityPromise,
+      alertsPromise,
     ])
 
     const tzOffset = forecast.utc_offset_seconds
-    const aqiDts = aqi.hourly.time.map(t => toUnixDt(t, aqi.utc_offset_seconds))
-
-    // Canada-only for now. A small bbox around the point is enough to catch
-    // any alert zone the location falls within (alert polygons are large
-    // regional shapes), and the query is inherently empty outside Canada.
-    let alertActive = false
-    let alertText = 'None'
-    let alertSeverity: AlertSeverity = 'severe'
-    let alertDetails: WeatherAlertDetail[] = []
-    try {
-      const eps = 0.05
-      const bbox = `${lon - eps},${lat - eps},${lon + eps},${lat + eps}`
-      const alertsRes = await $fetch<GeoMetAlertsResponse>(`${GEOMET_ALERTS}?f=json&bbox=${bbox}`)
-
-      // status_en is CAP message lifecycle (issued/continued/ended), not a
-      // validity flag — an 'ended' (cancelled) alert can still carry a
-      // future expiration_datetime, so date-range filtering alone is unreliable.
-      const active = alertsRes.features.filter(f => f.properties.status_en !== 'ended')
-      alertActive = active.length > 0
-      alertText = active[0]?.properties.alert_short_name_en ?? 'None'
-      alertDetails = active.map(f => ({
-        event: f.properties.alert_name_en,
-        senderName: 'Environment Canada',
-        severity: severityFromRiskColour(f.properties.risk_colour_en),
-        start: Math.round(Date.parse(f.properties.validity_datetime) / 1000),
-        end: Math.round(Date.parse(f.properties.expiration_datetime) / 1000),
-        description: cleanAlertDescription(f.properties.alert_text_en) || 'No further details available.',
-      }))
-      alertSeverity = alertDetails.reduce<AlertSeverity>(
-        (worst, d) => (SEVERITY_RANK[d.severity] > SEVERITY_RANK[worst] ? d.severity : worst),
-        'moderate',
-      )
-    } catch (err) {
-      getLogger('weather').warn('weather.geomet_alerts_failed', {
-        requestId: event.context.requestId,
-        message: (err as Error)?.message,
-      })
-    }
+    const aqiDts = aqi?.hourly.time.map(t => toUnixDt(t, aqi.utc_offset_seconds)) ?? []
+    const aqiValues = aqi?.hourly.european_aqi ?? []
 
     const cur = forecast.current
-    const curAqiFive = eaqiToFive(aqi.current.european_aqi)
+    const curEaqi = aqi?.current.european_aqi ?? null
+    const curAqiFive = curEaqi === null ? null : eaqiToFive(curEaqi)
 
     const current = {
       temp: Math.round(cur.temperature_2m),
@@ -308,10 +377,7 @@ export default defineEventHandler(async (event): Promise<WeatherData> => {
       humidity: cur.relative_humidity_2m,
       aqi: curAqiFive,
       aqiLabel: aqiLabel(curAqiFive),
-      alertActive,
-      alertText,
-      alertSeverity,
-      alertDetails,
+      ...alerts,
     }
 
     // Open-Meteo's hourly array starts at local midnight, not "now" — find
@@ -328,7 +394,7 @@ export default defineEventHandler(async (event): Promise<WeatherData> => {
     const hourly = hourlyDts.slice(nowIdx, nowIdx + 24).map((dt, i) => {
       const idx = nowIdx + i
       const label = i === 0 ? 'Now' : String(localHour(dt, tzOffset)).padStart(2, '0')
-      return buildHourlyEntry(forecast.hourly, idx, dt, label, aqiDts, aqi.hourly.european_aqi)
+      return buildHourlyEntry(forecast.hourly, idx, dt, label, aqiDts, aqiValues)
     })
 
     // Open-Meteo's hourly data already extends across the full forecast
@@ -338,15 +404,20 @@ export default defineEventHandler(async (event): Promise<WeatherData> => {
     const forecastArr = hourlyDts.slice(nowIdx + 24).map((dt, i) => {
       const idx = nowIdx + 24 + i
       const label = String(localHour(dt, tzOffset)).padStart(2, '0')
-      return buildHourlyEntry(forecast.hourly, idx, dt, label, aqiDts, aqi.hourly.european_aqi)
+      return buildHourlyEntry(forecast.hourly, idx, dt, label, aqiDts, aqiValues)
     })
 
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-    const daily = forecast.daily.time.slice(1, 11).map((dateStr, i) => {
-      const idx = i + 1
+    // Days after the "Now" hour's. Not simply slice(1): a cached forecast can
+    // have been fetched just before the city's midnight.
+    const today = forecast.hourly.time[nowIdx]!.slice(0, 10)
+    const firstDay = forecast.daily.time.findIndex(d => d > today)
+    const daily = forecast.daily.time.slice(firstDay, firstDay + 10).map((dateStr, i) => {
+      const idx = firstDay + i
       const dt = toUnixDt(dateStr, tzOffset)
       return {
         dt,
+        day: dateStr,
         dayLabel: dayNames[localDayOfWeek(dt, tzOffset)]!,
         conditionCode: conditionFromWMO(forecast.daily.weather_code[idx]!),
         precip: Math.round(forecast.daily.precipitation_probability_max[idx]!),

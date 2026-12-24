@@ -11,9 +11,12 @@ const DEFAULT_LOCATION: GeoLocation = {
 }
 
 // ── State ─────────────────────────────────────────────────────────────────────
-const location       = ref<GeoLocation>(DEFAULT_LOCATION)
+const cache          = useWeatherCache()
+const storage        = useLocationStorage()
+// Read during setup (client-only, see app.vue) so cached weather is in the first paint.
+const location       = ref<GeoLocation>(storage.load() ?? DEFAULT_LOCATION)
 const weatherData    = ref<WeatherData | null>(null)
-const loading        = ref(true)
+const loading        = ref(false)
 const error          = ref<string | null>(null)
 const showLoading    = ref(false)
 let shownAt = 0
@@ -26,7 +29,7 @@ watch(loading, (isLoading) => {
     const remain = Math.max(0, 200 - (Date.now() - shownAt))
     setTimeout(() => { showLoading.value = false }, remain)
   }
-}, { immediate: true })
+}, { flush: 'sync' }) // sync: the overlay must be in the first render on a cache miss
 const bgColor        = ref('#ffffff')
 const selectedDayIdx = ref<number | null>(null)
 
@@ -42,8 +45,6 @@ const cityInputEl = ref<HTMLInputElement | null>(null)
 const hourlyEl    = ref<HTMLElement | null>(null)
 
 // ── Composables ───────────────────────────────────────────────────────────────
-const cache    = useWeatherCache()
-const storage  = useLocationStorage()
 const geo      = useGeocoding()
 const { tintFor, darkTintFor, hueFor } = useTemperatureColor()
 const tintHue = ref(212)
@@ -63,6 +64,16 @@ function tintForTemp(t: number): string {
 watch(isDark, () => {
   bgColor.value = tintForTemp(lastTintTemp.value)
 })
+
+// Written straight to the root element: binding these in the template would
+// re-render this whole component every time scrolling changes the tint.
+function applyTint() {
+  const el = rootEl.value
+  if (!el) return
+  el.style.backgroundColor = bgColor.value
+  el.style.setProperty('--tint-hue', String(tintHue.value))
+}
+watch([bgColor, tintHue], applyTint, { flush: 'post' })
 
 // ── Browser chrome colour ─────────────────────────────────────────────────────
 // Keeps the browser's top bar matched to whatever is on screen: the loading
@@ -124,7 +135,7 @@ const indicators = computed(() => {
     { key: 'rain',     icon: 'umbrella', value: `${c.rain}%`,      label: 'Precip',    accent: false },
     { key: 'wind',     icon: 'wind',     value: `${c.wind} km/h`,  label: `Wind · ${c.windDir}`, accent: false },
     { key: 'humidity', icon: 'humidity', value: `${c.humidity}%`,   label: 'Humidity',  accent: false },
-    { key: 'aqi',      icon: 'leaf',     value: String(c.aqi),      label: c.aqiLabel,  accent: false },
+    { key: 'aqi',      icon: 'leaf',     value: String(c.aqi ?? '—'),      label: c.aqiLabel,  accent: false },
     // Inline cell just flags that an alert exists (hazard-typed icon + red
     // "ALERT" label, no value line); the event name + full text live in the
     // tap-to-open overlay. Showing c.alertText here overflows the 1/5-width
@@ -141,7 +152,8 @@ function formatAlertTime(unixSeconds: number): string {
 }
 
 // AQI 1–5 (Good → Very Poor) mapped to a green→red hue.
-function aqiColor(aqi: number): string {
+function aqiColor(aqi: number | null): string {
+  if (aqi === null) return 'var(--fg-muted-text)'
   const colors: Record<number, string> = {
     1: '#4a9f5e', 2: '#8fae3f', 3: '#d4a017', 4: '#d4711f', 5: '#c2410c',
   }
@@ -172,7 +184,7 @@ function hourlyMetricValue(h: WeatherHourly): string {
   switch (selectedMetric.value) {
     case 'wind':     return `${h.wind}`
     case 'humidity': return `${h.humidity}%`
-    case 'aqi':      return String(h.aqi)
+    case 'aqi':      return String(h.aqi ?? '—')
     default:         return h.precip > 0 ? `${h.precip}%` : ''
   }
 }
@@ -220,42 +232,66 @@ function dailyIconName(d: WeatherDaily): string {
 const headerConditionLabel = computed(() => {
   const w = weatherData.value
   if (!w || loading.value || editingCity.value) return ''
-  const i = selectedDayIdx.value
   let code = w.current.conditionCode
-  if (i !== null && i !== todayDailyIdx.value && w.daily[i]) {
-    const d = w.daily[i]
+  const d = selectedDay.value
+  if (d) {
     code = d.precip >= 50 && ['clear', 'partly', 'cloudy', 'fog'].includes(d.conditionCode) ? 'rain' : d.conditionCode
   }
   return HEADER_CONDITION_LABELS[code] ?? ''
 })
 
-// ── Weather fetch (cache-first, 10-min TTL) ───────────────────────────────────
+// ── Weather fetch (cache-first) ───────────────────────────────────────────────
+// Fresh cache: shown as is. Stale cache (10–60 min): shown at once, refreshed in
+// the background. Only a miss raises the loading overlay.
+let loadId = 0
+
 async function loadWeather(loc: GeoLocation) {
-  loading.value = true
+  // Identifies the latest call, so a slow response for a previous city (or its
+  // background refresh) can't overwrite the current one.
+  const id = ++loadId
   error.value = null
   selectedDayIdx.value = null
   showAlert.value = false
   selectedMetric.value = 'rain'
 
   const cached = cache.get(loc.lat, loc.lon)
+  loading.value = !cached
   if (cached) {
-    weatherData.value = cached
-    bgColor.value = tintForTemp(cached.current.temp)
-    loading.value = false
-    return
+    weatherData.value = cached.data
+    bgColor.value = tintForTemp(cached.data.current.temp)
+    if (!cached.stale) return
   }
 
   try {
     const data = await fetchWeatherData(loc)
-    weatherData.value = data
     cache.set(loc.lat, loc.lon, data)
-    bgColor.value = tintForTemp(data.current.temp)
+    if (id !== loadId) return
+    if (cached) {
+      applyRefresh(data)
+    } else {
+      weatherData.value = data
+      bgColor.value = tintForTemp(data.current.temp)
+    }
   } catch (err: unknown) {
+    // A failed background refresh keeps the stale data on screen.
+    if (id !== loadId || cached) return
     const msg = (err as { data?: { message?: string } })?.data?.message
     error.value = msg ?? 'Failed to load weather. Check your API key and try again.'
   } finally {
-    loading.value = false
+    if (id === loadId) loading.value = false
   }
+}
+
+/** Swaps in fresh data without disturbing the user's selected day or scroll position. */
+function applyRefresh(data: WeatherData) {
+  const day = selectedDay.value?.day
+  weatherData.value = data
+  if (day) {
+    // Re-find by date: the list shifts by one if midnight passed since it was cached.
+    const idx = data.daily.findIndex(d => d.day === day)
+    selectedDayIdx.value = idx === -1 ? null : idx
+  }
+  nextTick(tintFromScroll)
 }
 
 // ── City edit ─────────────────────────────────────────────────────────────────
@@ -340,51 +376,29 @@ function onCityBlur() {
 }
 
 // ── Hourly filtered to selected day (or first 24 h when none selected) ────────
-const todayDailyIdx = computed(() => {
-  const now = new Date()
-  return weatherData.value?.daily.findIndex(d => {
-    const date = new Date(d.dt * 1000)
-    return date.getFullYear() === now.getFullYear() &&
-           date.getMonth()    === now.getMonth()    &&
-           date.getDate()     === now.getDate()
-  }) ?? -1
+// Compared on the API's city-local `day`, never the browser's own date. The
+// daily list starts tomorrow, so its first day straddles `hourly` and `forecast`.
+const selectedDay = computed(() =>
+  selectedDayIdx.value === null ? null : weatherData.value?.daily[selectedDayIdx.value] ?? null)
+
+const allHourly = computed(() => {
+  const w = weatherData.value
+  return w ? [...w.hourly, ...w.forecast] : []
 })
 
 const displayedHourly = computed(() => {
-  if (selectedDayIdx.value === null || selectedDayIdx.value === todayDailyIdx.value) {
-    return weatherData.value?.hourly ?? []
-  }
-  const dayDt = weatherData.value!.daily[selectedDayIdx.value]!.dt
-  const dayDate = new Date(dayDt * 1000)
-  return (weatherData.value?.forecast ?? []).filter(h => {
-    const d = new Date(h.dt * 1000)
-    return d.getFullYear() === dayDate.getFullYear() &&
-           d.getMonth()    === dayDate.getMonth()    &&
-           d.getDate()     === dayDate.getDate()
-  })
+  const day = selectedDay.value?.day
+  return day ? allHourly.value.filter(h => h.day === day) : weatherData.value?.hourly ?? []
 })
 
-const hourlyLabel = computed(() => {
-  if (selectedDayIdx.value === null || selectedDayIdx.value === todayDailyIdx.value) return 'Hourly'
-  return weatherData.value?.daily[selectedDayIdx.value]?.dayLabel ?? 'Hourly'
-})
+const hourlyLabel = computed(() => selectedDay.value?.dayLabel ?? 'Hourly')
 
-// A day is clickable when it's today, or when the forecast has hourly entries for it.
-const daysWithHourly = computed(() => {
-  const keys = new Set<string>()
-  for (const h of weatherData.value?.forecast ?? []) {
-    const d = new Date(h.dt * 1000)
-    keys.add(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`)
-  }
-  return keys
-})
+// A day is clickable when there are hourly entries for it.
+const daysWithHourly = computed(() => new Set(allHourly.value.map(h => h.day)))
 
 function dayHasHourly(i: number): boolean {
-  if (i === todayDailyIdx.value) return true
-  const day = weatherData.value?.daily[i]
-  if (!day) return false
-  const d = new Date(day.dt * 1000)
-  return daysWithHourly.value.has(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`)
+  const day = weatherData.value?.daily[i]?.day
+  return day !== undefined && daysWithHourly.value.has(day)
 }
 
 function selectDay(i: number) {
@@ -400,7 +414,14 @@ function selectDay(i: number) {
 }
 
 // ── Hourly scroll → background tint ──────────────────────────────────────────
+let scrollFrame = 0
+
 function onHourlyScroll() {
+  if (!scrollFrame) scrollFrame = requestAnimationFrame(tintFromScroll)
+}
+
+function tintFromScroll() {
+  scrollFrame = 0
   const el = hourlyEl.value
   if (!el || !weatherData.value) return
   const hrs = displayedHourly.value
@@ -429,26 +450,28 @@ function applyZoom() {
   else el.style.removeProperty('--ui-zoom')
 }
 
-// ── Mount ─────────────────────────────────────────────────────────────────────
+// ── Initial load ──────────────────────────────────────────────────────────────
+loadWeather(location.value)
+
 onMounted(() => {
+  applyTint() // before anything reads layout, so the first tint doesn't animate in
   applyZoom()
   cache.sweep()
   window.addEventListener('resize', applyZoom)
-  const saved = storage.load()
-  if (saved) location.value = saved
-  loadWeather(location.value)
 })
 
-onBeforeUnmount(() => window.removeEventListener('resize', applyZoom))
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', applyZoom)
+  cancelAnimationFrame(scrollFrame)
+})
 </script>
 
 <template>
   <div
     ref="rootEl"
-    :style="{ backgroundColor: bgColor, '--tint-hue': tintHue, transition: 'background-color .55s ease' }"
     :class="{ dark: isDark }"
     class="weather-app"
-    style="height:100vh;display:flex;justify-content:center;color:var(--fg-primary);font-family:'Hanken Grotesk',system-ui,-apple-system,sans-serif;overflow:hidden;"
+    style="height:100vh;display:flex;justify-content:center;color:var(--fg-primary);font-family:'Hanken Grotesk',system-ui,-apple-system,sans-serif;overflow:hidden;transition:background-color .55s ease;"
   >
     <div style="width:100%;max-width:540px;height:100%;display:flex;flex-direction:column;padding:0 30px;" :aria-busy="showLoading">
 
@@ -567,7 +590,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', applyZoom))
                 v-for="(d, i) in (weatherData?.daily ?? [])"
                 :key="i"
                 class="day-row"
-                :class="{ 'day-row--selected': selectedDayIdx === i && i !== todayDailyIdx }"
+                :class="{ 'day-row--selected': selectedDayIdx === i }"
                 :style="{ cursor: dayHasHourly(i) ? 'pointer' : 'default' }"
                 style="display:grid;grid-template-columns:34px 30px 1fr auto;align-items:center;column-gap:8px;height:44px;border-bottom:1px solid var(--border-row);"
                 @click="selectDay(i)"

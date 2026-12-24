@@ -26,6 +26,11 @@ export default defineNuxtConfig({
   nitro: {
     sourceMap: process.env.NODE_ENV !== 'production',
     compressPublicAssets: true,
+    // Backs defineCachedFunction (server/api/weather.get.ts). The default
+    // in-memory store never evicts, so bound it by entry count and age.
+    storage: {
+      cache: { driver: 'lruCache', max: 500, ttl: 10 * 60 * 1000 },
+    },
     routeRules: {
       '/_nuxt/**': { headers: { 'cache-control': 'public, max-age=31536000, immutable' } },
       '/fonts/**': { headers: { 'cache-control': 'public, max-age=31536000, immutable' } },
