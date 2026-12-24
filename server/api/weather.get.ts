@@ -286,6 +286,7 @@ function buildHourlyEntry(
 ): WeatherHourly {
   return {
     dt,
+    day: h.time[idx]!.slice(0, 10), // upstream times are already city-local
     label,
     isNight: h.is_day[idx] === 0,
     temp: Math.round(h.temperature_2m[idx]!),
@@ -403,11 +404,16 @@ export default defineEventHandler(async (event): Promise<WeatherData> => {
     })
 
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-    const daily = forecast.daily.time.slice(1, 11).map((dateStr, i) => {
-      const idx = i + 1
+    // Days after the "Now" hour's. Not simply slice(1): a cached forecast can
+    // have been fetched just before the city's midnight.
+    const today = forecast.hourly.time[nowIdx]!.slice(0, 10)
+    const firstDay = forecast.daily.time.findIndex(d => d > today)
+    const daily = forecast.daily.time.slice(firstDay, firstDay + 10).map((dateStr, i) => {
+      const idx = firstDay + i
       const dt = toUnixDt(dateStr, tzOffset)
       return {
         dt,
+        day: dateStr,
         dayLabel: dayNames[localDayOfWeek(dt, tzOffset)]!,
         conditionCode: conditionFromWMO(forecast.daily.weather_code[idx]!),
         precip: Math.round(forecast.daily.precipitation_probability_max[idx]!),

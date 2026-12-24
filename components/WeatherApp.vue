@@ -221,10 +221,9 @@ function dailyIconName(d: WeatherDaily): string {
 const headerConditionLabel = computed(() => {
   const w = weatherData.value
   if (!w || loading.value || editingCity.value) return ''
-  const i = selectedDayIdx.value
   let code = w.current.conditionCode
-  if (i !== null && i !== todayDailyIdx.value && w.daily[i]) {
-    const d = w.daily[i]
+  const d = selectedDay.value
+  if (d) {
     code = d.precip >= 50 && ['clear', 'partly', 'cloudy', 'fog'].includes(d.conditionCode) ? 'rain' : d.conditionCode
   }
   return HEADER_CONDITION_LABELS[code] ?? ''
@@ -341,51 +340,29 @@ function onCityBlur() {
 }
 
 // ── Hourly filtered to selected day (or first 24 h when none selected) ────────
-const todayDailyIdx = computed(() => {
-  const now = new Date()
-  return weatherData.value?.daily.findIndex(d => {
-    const date = new Date(d.dt * 1000)
-    return date.getFullYear() === now.getFullYear() &&
-           date.getMonth()    === now.getMonth()    &&
-           date.getDate()     === now.getDate()
-  }) ?? -1
+// Compared on the API's city-local `day`, never the browser's own date. The
+// daily list starts tomorrow, so its first day straddles `hourly` and `forecast`.
+const selectedDay = computed(() =>
+  selectedDayIdx.value === null ? null : weatherData.value?.daily[selectedDayIdx.value] ?? null)
+
+const allHourly = computed(() => {
+  const w = weatherData.value
+  return w ? [...w.hourly, ...w.forecast] : []
 })
 
 const displayedHourly = computed(() => {
-  if (selectedDayIdx.value === null || selectedDayIdx.value === todayDailyIdx.value) {
-    return weatherData.value?.hourly ?? []
-  }
-  const dayDt = weatherData.value!.daily[selectedDayIdx.value]!.dt
-  const dayDate = new Date(dayDt * 1000)
-  return (weatherData.value?.forecast ?? []).filter(h => {
-    const d = new Date(h.dt * 1000)
-    return d.getFullYear() === dayDate.getFullYear() &&
-           d.getMonth()    === dayDate.getMonth()    &&
-           d.getDate()     === dayDate.getDate()
-  })
+  const day = selectedDay.value?.day
+  return day ? allHourly.value.filter(h => h.day === day) : weatherData.value?.hourly ?? []
 })
 
-const hourlyLabel = computed(() => {
-  if (selectedDayIdx.value === null || selectedDayIdx.value === todayDailyIdx.value) return 'Hourly'
-  return weatherData.value?.daily[selectedDayIdx.value]?.dayLabel ?? 'Hourly'
-})
+const hourlyLabel = computed(() => selectedDay.value?.dayLabel ?? 'Hourly')
 
-// A day is clickable when it's today, or when the forecast has hourly entries for it.
-const daysWithHourly = computed(() => {
-  const keys = new Set<string>()
-  for (const h of weatherData.value?.forecast ?? []) {
-    const d = new Date(h.dt * 1000)
-    keys.add(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`)
-  }
-  return keys
-})
+// A day is clickable when there are hourly entries for it.
+const daysWithHourly = computed(() => new Set(allHourly.value.map(h => h.day)))
 
 function dayHasHourly(i: number): boolean {
-  if (i === todayDailyIdx.value) return true
-  const day = weatherData.value?.daily[i]
-  if (!day) return false
-  const d = new Date(day.dt * 1000)
-  return daysWithHourly.value.has(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`)
+  const day = weatherData.value?.daily[i]?.day
+  return day !== undefined && daysWithHourly.value.has(day)
 }
 
 function selectDay(i: number) {
@@ -568,7 +545,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', applyZoom))
                 v-for="(d, i) in (weatherData?.daily ?? [])"
                 :key="i"
                 class="day-row"
-                :class="{ 'day-row--selected': selectedDayIdx === i && i !== todayDailyIdx }"
+                :class="{ 'day-row--selected': selectedDayIdx === i }"
                 :style="{ cursor: dayHasHourly(i) ? 'pointer' : 'default' }"
                 style="display:grid;grid-template-columns:34px 30px 1fr auto;align-items:center;column-gap:8px;height:44px;border-bottom:1px solid var(--border-row);"
                 @click="selectDay(i)"

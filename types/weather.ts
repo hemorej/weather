@@ -37,6 +37,7 @@ export interface WeatherAlertDetail {
 
 export interface WeatherHourly {
   dt: number         // unix timestamp (seconds UTC)
+  day: string        // calendar date in the city's timezone, e.g. '2026-08-25'; matches WeatherDaily.day
   label: string      // 'Now' | '14' | '09'
   isNight: boolean
   temp: number
@@ -51,7 +52,8 @@ export interface WeatherHourly {
 
 export interface WeatherDaily {
   dt: number         // unix timestamp (seconds UTC)
-  dayLabel: string   // 'Today' | 'Mon' | 'Tue' | …
+  day: string        // calendar date in the city's timezone, e.g. '2026-08-25'
+  dayLabel: string   // 'Mon' | 'Tue' | …
   conditionCode: string
   precip: number
   low: number
@@ -64,8 +66,8 @@ export interface WeatherDaily {
 export interface WeatherData {
   current: WeatherCurrent
   hourly: WeatherHourly[]     // 1-hour intervals, next 24 h
-  forecast: WeatherHourly[]   // 1-hour intervals beyond the first 24 h (same Open-Meteo hourly series); backs the "future day clicked" view
-  daily: WeatherDaily[]       // next 10 days
+  forecast: WeatherHourly[]   // 1-hour intervals beyond the first 24 h (same Open-Meteo hourly series); with `hourly`, backs the "future day clicked" view
+  daily: WeatherDaily[]       // up to 10 days, starting the day after hourly[0] in the city's timezone
 }
 
 export interface WeatherCache {
