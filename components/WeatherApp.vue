@@ -124,7 +124,7 @@ const indicators = computed(() => {
     { key: 'rain',     icon: 'umbrella', value: `${c.rain}%`,      label: 'Precip',    accent: false },
     { key: 'wind',     icon: 'wind',     value: `${c.wind} km/h`,  label: `Wind · ${c.windDir}`, accent: false },
     { key: 'humidity', icon: 'humidity', value: `${c.humidity}%`,   label: 'Humidity',  accent: false },
-    { key: 'aqi',      icon: 'leaf',     value: String(c.aqi),      label: c.aqiLabel,  accent: false },
+    { key: 'aqi',      icon: 'leaf',     value: String(c.aqi ?? '—'),      label: c.aqiLabel,  accent: false },
     // Inline cell just flags that an alert exists (hazard-typed icon + red
     // "ALERT" label, no value line); the event name + full text live in the
     // tap-to-open overlay. Showing c.alertText here overflows the 1/5-width
@@ -141,7 +141,8 @@ function formatAlertTime(unixSeconds: number): string {
 }
 
 // AQI 1–5 (Good → Very Poor) mapped to a green→red hue.
-function aqiColor(aqi: number): string {
+function aqiColor(aqi: number | null): string {
+  if (aqi === null) return 'var(--fg-muted-text)'
   const colors: Record<number, string> = {
     1: '#4a9f5e', 2: '#8fae3f', 3: '#d4a017', 4: '#d4711f', 5: '#c2410c',
   }
@@ -172,7 +173,7 @@ function hourlyMetricValue(h: WeatherHourly): string {
   switch (selectedMetric.value) {
     case 'wind':     return `${h.wind}`
     case 'humidity': return `${h.humidity}%`
-    case 'aqi':      return String(h.aqi)
+    case 'aqi':      return String(h.aqi ?? '—')
     default:         return h.precip > 0 ? `${h.precip}%` : ''
   }
 }

@@ -15,8 +15,8 @@ export interface WeatherCurrent {
   wind: number       // km/h
   windDir: string
   humidity: number   // %
-  aqi: number        // 1-5 badge scale derived from Open-Meteo's European AQI (1 = Good … 5 = Very Poor); see eaqiToFive() in server/api/weather.get.ts
-  aqiLabel: string   // 'Good' | 'Fair' | 'Moderate' | 'Poor' | 'Very Poor'
+  aqi: number | null // null when unavailable; otherwise 1-5 badge scale derived from Open-Meteo's European AQI (1 = Good … 5 = Very Poor); see eaqiToFive() in server/api/weather.get.ts
+  aqiLabel: string   // 'Good' | 'Fair' | 'Moderate' | 'Poor' | 'Very Poor', or 'AQI' when unavailable
   alertActive: boolean
   alertText: string  // 'None' or the alert's short name (from Environment Canada)
   alertSeverity: AlertSeverity  // highest severity among the active alerts (don't-care when !alertActive)
@@ -46,7 +46,7 @@ export interface WeatherHourly {
   wind: number       // km/h
   windDir: string    // 8-point compass, lowercase (e.g. 'w', 'ne')
   humidity: number   // %
-  aqi: number        // 1-5 badge scale (see WeatherCurrent.aqi), matched to the nearest hourly air-quality reading
+  aqi: number | null // null past the 7-day air-quality horizon or when unavailable; otherwise 1-5 badge scale (see WeatherCurrent.aqi), matched to the nearest hourly air-quality reading
 }
 
 export interface WeatherDaily {

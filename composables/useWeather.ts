@@ -8,7 +8,7 @@ const CACHE_TTL = 10 * 60 * 1000
 const LOCATION_KEY = 'weather_location'
 
 /** Bump whenever the cached `WeatherData` shape changes so old entries are ignored and swept. */
-const CACHE_VERSION = 2
+const CACHE_VERSION = 3
 const CACHE_PREFIX = 'weather_cache_'
 const CURRENT_PREFIX = `${CACHE_PREFIX}v${CACHE_VERSION}_`
 

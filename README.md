@@ -95,7 +95,7 @@ weather-app/
 | Weather alerts (Canada only) | `GET api.weather.gc.ca/collections/weather-alerts/items` | None |
 | City geocoding | `GET geocoding-api.open-meteo.com/v1/search` | None |
 
-AQI uses the EEA's European Air Quality Index, bucketed to a 1–5 Good…Very Poor scale.
+AQI uses the EEA's European Air Quality Index, bucketed to a 1–5 Good…Very Poor scale. Air quality is forecast for at most 7 days; later hours show a dash.
 
 ## Caching
 

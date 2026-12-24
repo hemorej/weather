@@ -49,8 +49,8 @@ interface OpenMeteoForecastResponse {
 
 interface OpenMeteoAQIResponse {
   utc_offset_seconds: number
-  current: { european_aqi: number }
-  hourly: { time: string[]; european_aqi: number[] }
+  current: { european_aqi: number | null }
+  hourly: { time: string[]; european_aqi: (number | null)[] }
 }
 
 interface GeoMetAlertFeature {
@@ -101,8 +101,9 @@ const getForecast = cachedUpstream('forecast', 5 * 60, (lat, lon) =>
 
 const getAirQuality = cachedUpstream('air-quality', 5 * 60, (lat, lon) =>
   $fetch<OpenMeteoAQIResponse>(
-    `${OPEN_METEO_AQI}?latitude=${lat}&longitude=${lon}&current=european_aqi&hourly=european_aqi&timezone=auto`,
-    { signal: AbortSignal.timeout(8000) },
+    // 7 days is the API's maximum; later hours have no reading (aqi: null).
+    `${OPEN_METEO_AQI}?latitude=${lat}&longitude=${lon}&current=european_aqi&hourly=european_aqi&timezone=auto&forecast_days=7`,
+    { retry: 0, signal: AbortSignal.timeout(3000) },
   ))
 
 // Canada-only for now. A small bbox around the point is enough to catch
@@ -184,7 +185,8 @@ function eaqiToFive(value: number): number {
   return 5
 }
 
-function aqiLabel(aqi: number): string {
+function aqiLabel(aqi: number | null): string {
+  if (aqi === null) return 'AQI'
   const labels: Record<number, string> = {
     1: 'Good',
     2: 'Fair',
@@ -198,16 +200,18 @@ function aqiLabel(aqi: number): string {
 /**
  * Matches each weather-hour timestamp to the closest available air-quality
  * reading — a safety net in case the two Open-Meteo models don't share an
- * identical hourly time grid for a given location.
+ * identical hourly time grid for a given location. Returns null when nothing
+ * lies within an hour (beyond the air-quality horizon, or the lookup failed).
  */
-function nearestAqi(dt: number, times: number[], values: number[]): number {
-  let bestIdx = 0
-  let bestDiff = Infinity
+function nearestAqi(dt: number, times: number[], values: (number | null)[]): number | null {
+  let bestIdx = -1
+  let bestDiff = 3601
   for (let i = 0; i < times.length; i++) {
     const diff = Math.abs(times[i]! - dt)
     if (diff < bestDiff) { bestDiff = diff; bestIdx = i }
   }
-  return eaqiToFive(values[bestIdx] ?? 0)
+  const value = values[bestIdx]
+  return value == null ? null : eaqiToFive(value)
 }
 
 /**
@@ -278,7 +282,7 @@ function buildHourlyEntry(
   dt: number,
   label: string,
   aqiDts: number[],
-  aqiValues: number[],
+  aqiValues: (number | null)[],
 ): WeatherHourly {
   return {
     dt,
@@ -332,18 +336,30 @@ export default defineEventHandler(async (event): Promise<WeatherData> => {
     return NO_ALERTS
   })
 
+  // Also best effort: it only feeds one badge and one optional hourly metric.
+  const airQualityPromise = getAirQuality(latKey, lonKey).catch((err) => {
+    getLogger('weather').warn('weather.air_quality_failed', {
+      requestId: event.context.requestId,
+      status: err?.status,
+      message: (err as Error)?.message,
+    })
+    return null
+  })
+
   try {
     const [forecast, aqi, alerts] = await Promise.all([
       getForecast(latKey, lonKey),
-      getAirQuality(latKey, lonKey),
+      airQualityPromise,
       alertsPromise,
     ])
 
     const tzOffset = forecast.utc_offset_seconds
-    const aqiDts = aqi.hourly.time.map(t => toUnixDt(t, aqi.utc_offset_seconds))
+    const aqiDts = aqi?.hourly.time.map(t => toUnixDt(t, aqi.utc_offset_seconds)) ?? []
+    const aqiValues = aqi?.hourly.european_aqi ?? []
 
     const cur = forecast.current
-    const curAqiFive = eaqiToFive(aqi.current.european_aqi)
+    const curEaqi = aqi?.current.european_aqi ?? null
+    const curAqiFive = curEaqi === null ? null : eaqiToFive(curEaqi)
 
     const current = {
       temp: Math.round(cur.temperature_2m),
@@ -373,7 +389,7 @@ export default defineEventHandler(async (event): Promise<WeatherData> => {
     const hourly = hourlyDts.slice(nowIdx, nowIdx + 24).map((dt, i) => {
       const idx = nowIdx + i
       const label = i === 0 ? 'Now' : String(localHour(dt, tzOffset)).padStart(2, '0')
-      return buildHourlyEntry(forecast.hourly, idx, dt, label, aqiDts, aqi.hourly.european_aqi)
+      return buildHourlyEntry(forecast.hourly, idx, dt, label, aqiDts, aqiValues)
     })
 
     // Open-Meteo's hourly data already extends across the full forecast
@@ -383,7 +399,7 @@ export default defineEventHandler(async (event): Promise<WeatherData> => {
     const forecastArr = hourlyDts.slice(nowIdx + 24).map((dt, i) => {
       const idx = nowIdx + 24 + i
       const label = String(localHour(dt, tzOffset)).padStart(2, '0')
-      return buildHourlyEntry(forecast.hourly, idx, dt, label, aqiDts, aqi.hourly.european_aqi)
+      return buildHourlyEntry(forecast.hourly, idx, dt, label, aqiDts, aqiValues)
     })
 
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
