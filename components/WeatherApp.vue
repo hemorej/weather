@@ -11,9 +11,12 @@ const DEFAULT_LOCATION: GeoLocation = {
 }
 
 // ── State ─────────────────────────────────────────────────────────────────────
-const location       = ref<GeoLocation>(DEFAULT_LOCATION)
+const cache          = useWeatherCache()
+const storage        = useLocationStorage()
+// Read during setup (client-only, see app.vue) so cached weather is in the first paint.
+const location       = ref<GeoLocation>(storage.load() ?? DEFAULT_LOCATION)
 const weatherData    = ref<WeatherData | null>(null)
-const loading        = ref(true)
+const loading        = ref(false)
 const error          = ref<string | null>(null)
 const showLoading    = ref(false)
 let shownAt = 0
@@ -26,7 +29,7 @@ watch(loading, (isLoading) => {
     const remain = Math.max(0, 200 - (Date.now() - shownAt))
     setTimeout(() => { showLoading.value = false }, remain)
   }
-}, { immediate: true })
+}, { flush: 'sync' }) // sync: the overlay must be in the first render on a cache miss
 const bgColor        = ref('#ffffff')
 const selectedDayIdx = ref<number | null>(null)
 
@@ -42,8 +45,6 @@ const cityInputEl = ref<HTMLInputElement | null>(null)
 const hourlyEl    = ref<HTMLElement | null>(null)
 
 // ── Composables ───────────────────────────────────────────────────────────────
-const cache    = useWeatherCache()
-const storage  = useLocationStorage()
 const geo      = useGeocoding()
 const { tintFor, darkTintFor, hueFor } = useTemperatureColor()
 const tintHue = ref(212)
@@ -229,33 +230,58 @@ const headerConditionLabel = computed(() => {
   return HEADER_CONDITION_LABELS[code] ?? ''
 })
 
-// ── Weather fetch (cache-first, 10-min TTL) ───────────────────────────────────
+// ── Weather fetch (cache-first) ───────────────────────────────────────────────
+// Fresh cache: shown as is. Stale cache (10–60 min): shown at once, refreshed in
+// the background. Only a miss raises the loading overlay.
+let loadId = 0
+
 async function loadWeather(loc: GeoLocation) {
-  loading.value = true
+  // Identifies the latest call, so a slow response for a previous city (or its
+  // background refresh) can't overwrite the current one.
+  const id = ++loadId
   error.value = null
   selectedDayIdx.value = null
   showAlert.value = false
   selectedMetric.value = 'rain'
 
   const cached = cache.get(loc.lat, loc.lon)
+  loading.value = !cached
   if (cached) {
-    weatherData.value = cached
-    bgColor.value = tintForTemp(cached.current.temp)
-    loading.value = false
-    return
+    weatherData.value = cached.data
+    bgColor.value = tintForTemp(cached.data.current.temp)
+    if (!cached.stale) return
   }
 
   try {
     const data = await fetchWeatherData(loc)
-    weatherData.value = data
     cache.set(loc.lat, loc.lon, data)
-    bgColor.value = tintForTemp(data.current.temp)
+    if (id !== loadId) return
+    if (cached) {
+      applyRefresh(data)
+    } else {
+      weatherData.value = data
+      bgColor.value = tintForTemp(data.current.temp)
+    }
   } catch (err: unknown) {
+    // A failed background refresh keeps the stale data on screen.
+    if (id !== loadId || cached) return
     const msg = (err as { data?: { message?: string } })?.data?.message
     error.value = msg ?? 'Failed to load weather. Check your API key and try again.'
   } finally {
-    loading.value = false
+    if (id === loadId) loading.value = false
   }
+}
+
+/** Swaps in fresh data without disturbing the user's selected day or scroll position. */
+function applyRefresh(data: WeatherData) {
+  const day = selectedDay.value?.day
+  weatherData.value = data
+  if (day) {
+    // Re-find by date: the list shifts by one if midnight passed since it was cached.
+    const idx = data.daily.findIndex(d => d.day === day)
+    selectedDayIdx.value = idx === -1 ? null : idx
+  }
+  nextTick(onHourlyScroll)
 }
 
 // ── City edit ─────────────────────────────────────────────────────────────────
@@ -407,14 +433,13 @@ function applyZoom() {
   else el.style.removeProperty('--ui-zoom')
 }
 
-// ── Mount ─────────────────────────────────────────────────────────────────────
+// ── Initial load ──────────────────────────────────────────────────────────────
+loadWeather(location.value)
+
 onMounted(() => {
   applyZoom()
   cache.sweep()
   window.addEventListener('resize', applyZoom)
-  const saved = storage.load()
-  if (saved) location.value = saved
-  loadWeather(location.value)
 })
 
 onBeforeUnmount(() => window.removeEventListener('resize', applyZoom))

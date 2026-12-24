@@ -5,6 +5,8 @@ import type { WeatherData, GeoLocation, WeatherCache } from '~/types/weather'
  * cache avoids re-fetching on every page load while keeping data current.
  */
 const CACHE_TTL = 10 * 60 * 1000
+/** Past the TTL but younger than this, an entry is still shown while a refresh runs. */
+const CACHE_MAX_STALE = 60 * 60 * 1000
 const LOCATION_KEY = 'weather_location'
 
 /** Bump whenever the cached `WeatherData` shape changes so old entries are ignored and swept. */
@@ -18,8 +20,8 @@ function cacheKey(lat: number, lon: number): string {
 }
 
 /**
- * One-time cleanup: removes cache entries from older versions, expired
- * entries, and anything unparseable. Entries for cities the user never
+ * One-time cleanup: removes cache entries from older versions, entries too
+ * old to show even as stale, and anything unparseable. Entries for cities the user never
  * revisits would otherwise stay in localStorage forever.
  */
 function sweepCache(): void {
@@ -32,7 +34,7 @@ function sweepCache(): void {
       if (!key.startsWith(CURRENT_PREFIX)) { stale.push(key); continue }
       try {
         const { timestamp }: WeatherCache = JSON.parse(localStorage.getItem(key)!)
-        if (Date.now() - timestamp > CACHE_TTL) stale.push(key)
+        if (Date.now() - timestamp > CACHE_MAX_STALE) stale.push(key)
       } catch {
         stale.push(key)
       }
@@ -44,21 +46,23 @@ function sweepCache(): void {
 }
 
 /**
- * Read/write weather data from localStorage with a 10-minute TTL.
+ * Read/write weather data from localStorage. Entries older than the 10-minute
+ * TTL come back flagged `stale`: show them, but refresh.
  * Both methods are no-ops during SSR (`import.meta.client` guard).
  */
 export function useWeatherCache() {
-  function get(lat: number, lon: number): WeatherData | null {
+  function get(lat: number, lon: number): { data: WeatherData; stale: boolean } | null {
     if (!import.meta.client) return null
     try {
       const raw = localStorage.getItem(cacheKey(lat, lon))
       if (!raw) return null
       const { timestamp, data }: WeatherCache = JSON.parse(raw)
-      if (Date.now() - timestamp > CACHE_TTL) {
+      const age = Date.now() - timestamp
+      if (age > CACHE_MAX_STALE) {
         localStorage.removeItem(cacheKey(lat, lon))
         return null
       }
-      return data
+      return { data, stale: age > CACHE_TTL }
     } catch {
       return null
     }
