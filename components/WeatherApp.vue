@@ -65,6 +65,16 @@ watch(isDark, () => {
   bgColor.value = tintForTemp(lastTintTemp.value)
 })
 
+// Written straight to the root element: binding these in the template would
+// re-render this whole component every time scrolling changes the tint.
+function applyTint() {
+  const el = rootEl.value
+  if (!el) return
+  el.style.backgroundColor = bgColor.value
+  el.style.setProperty('--tint-hue', String(tintHue.value))
+}
+watch([bgColor, tintHue], applyTint, { flush: 'post' })
+
 // ── Browser chrome colour ─────────────────────────────────────────────────────
 // Keeps the browser's top bar matched to whatever is on screen: the loading
 // overlay's base colour while it covers the page, the temperature tint after.
@@ -281,7 +291,7 @@ function applyRefresh(data: WeatherData) {
     const idx = data.daily.findIndex(d => d.day === day)
     selectedDayIdx.value = idx === -1 ? null : idx
   }
-  nextTick(onHourlyScroll)
+  nextTick(tintFromScroll)
 }
 
 // ── City edit ─────────────────────────────────────────────────────────────────
@@ -404,7 +414,14 @@ function selectDay(i: number) {
 }
 
 // ── Hourly scroll → background tint ──────────────────────────────────────────
+let scrollFrame = 0
+
 function onHourlyScroll() {
+  if (!scrollFrame) scrollFrame = requestAnimationFrame(tintFromScroll)
+}
+
+function tintFromScroll() {
+  scrollFrame = 0
   const el = hourlyEl.value
   if (!el || !weatherData.value) return
   const hrs = displayedHourly.value
@@ -437,21 +454,24 @@ function applyZoom() {
 loadWeather(location.value)
 
 onMounted(() => {
+  applyTint() // before anything reads layout, so the first tint doesn't animate in
   applyZoom()
   cache.sweep()
   window.addEventListener('resize', applyZoom)
 })
 
-onBeforeUnmount(() => window.removeEventListener('resize', applyZoom))
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', applyZoom)
+  cancelAnimationFrame(scrollFrame)
+})
 </script>
 
 <template>
   <div
     ref="rootEl"
-    :style="{ backgroundColor: bgColor, '--tint-hue': tintHue, transition: 'background-color .55s ease' }"
     :class="{ dark: isDark }"
     class="weather-app"
-    style="height:100vh;display:flex;justify-content:center;color:var(--fg-primary);font-family:'Hanken Grotesk',system-ui,-apple-system,sans-serif;overflow:hidden;"
+    style="height:100vh;display:flex;justify-content:center;color:var(--fg-primary);font-family:'Hanken Grotesk',system-ui,-apple-system,sans-serif;overflow:hidden;transition:background-color .55s ease;"
   >
     <div style="width:100%;max-width:540px;height:100%;display:flex;flex-direction:column;padding:0 30px;" :aria-busy="showLoading">
 
