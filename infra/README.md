@@ -59,9 +59,9 @@ then run the CI workflow on `main` (Actions → CI → Run workflow) — the new
 
 ## nginx
 
-`nginx.conf` is the only app with rate limiting switched on: `limit_req zone=weather_api burst=60 nodelay`
+`nginx.conf` is the only app with rate limiting switched on: `limit_req zone=weather_api burst=60 nodelay`, in `location /api/` only
 (zone declared in `~/Code/util/infra/nginx/conf.d/rate-limits.conf`, 20 req/min per IP) — it exists to blunt
-abuse of `/api/*`, each call of which fires several billed upstream requests. It serves `/_nuxt/` and `/fonts/`
+abuse of `/api/*`, each call of which can fire several upstream requests. It serves `/_nuxt/` and `/fonts/`
 with `gzip_static` and `expires 1y; immutable`, and proxies the rest to the Nitro process (the block that used to be Forge's `site.conf`).
 Bot rules come from `snippets/bot-mitigation.conf`.
 

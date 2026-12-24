@@ -96,7 +96,11 @@ const getForecast = cachedUpstream('forecast', 5 * 60, (lat, lon) =>
     `&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,precipitation_probability,is_day` +
     `&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_probability_max` +
     `&timezone=auto&forecast_days=11`,
-    { signal: AbortSignal.timeout(8000) },
+    {
+      retry: 1,
+      retryStatusCodes: [408, 500, 502, 503, 504], // not 429: retrying only digs deeper into the limit
+      signal: AbortSignal.timeout(8000),
+    },
   ))
 
 const getAirQuality = cachedUpstream('air-quality', 5 * 60, (lat, lon) =>

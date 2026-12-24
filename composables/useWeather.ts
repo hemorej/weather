@@ -115,5 +115,6 @@ export function useLocationStorage() {
 export async function fetchWeatherData(loc: GeoLocation): Promise<WeatherData> {
   return $fetch<WeatherData>('/api/weather', {
     params: { lat: loc.lat, lon: loc.lon },
+    retry: 0, // the server already retries upstream; retrying here would multiply those calls
   })
 }
