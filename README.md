@@ -105,4 +105,6 @@ This app stores each location's weather response in `localStorage` with a 10-min
 2. If the entry is 10–60 minutes old → it is shown immediately and refreshed in the background.
 3. If it is older or missing → a loading skeleton shows while the weather/AQI/alerts calls are made, and the result is cached.
 
+If the alerts lookup fails, alerts already known and not yet expired stay on screen, and the next load asks again.
+
 The server also caches each upstream response per location (forecast and air quality 5 minutes, alerts 2 minutes).

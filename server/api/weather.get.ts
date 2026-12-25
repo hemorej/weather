@@ -249,9 +249,9 @@ function severityFromRiskColour(colour: string | undefined): AlertSeverity {
   }
 }
 
-type AlertFields = Pick<WeatherCurrent, 'alertActive' | 'alertText' | 'alertSeverity' | 'alertDetails'>
+type AlertFields = Pick<WeatherCurrent, 'alertActive' | 'alertText' | 'alertSeverity' | 'alertDetails' | 'alertsUnavailable'>
 
-const NO_ALERTS: AlertFields = { alertActive: false, alertText: 'None', alertSeverity: 'severe', alertDetails: [] }
+const NO_ALERTS: AlertFields = { alertActive: false, alertText: 'None', alertSeverity: 'severe', alertDetails: [], alertsUnavailable: false }
 
 function shapeAlerts(res: GeoMetAlertsResponse): AlertFields {
   // status_en is CAP message lifecycle (issued/continued/ended), not a
@@ -276,6 +276,7 @@ function shapeAlerts(res: GeoMetAlertsResponse): AlertFields {
       'moderate',
     ),
     alertDetails,
+    alertsUnavailable: false,
   }
 }
 
@@ -302,6 +303,15 @@ function buildHourlyEntry(
     humidity: h.relative_humidity_2m[idx]!,
     aqi: nearestAqi(dt, aqiDts, aqiValues),
   }
+}
+
+/**
+ * What's safe to log about a failed upstream call. Never the message: ofetch
+ * puts the request URL in it, coordinates included.
+ */
+function failureAttrs(err: unknown) {
+  const e = err as { status?: number; name?: string; cause?: { name?: string } } | undefined
+  return { status: e?.status, error: e?.cause?.name ?? e?.name }
 }
 
 // ── Handler ───────────────────────────────────────────────────────────────────
@@ -336,17 +346,16 @@ export default defineEventHandler(async (event): Promise<WeatherData> => {
   const alertsPromise = getAlerts(latKey, lonKey).then(shapeAlerts).catch((err): AlertFields => {
     getLogger('weather').warn('weather.geomet_alerts_failed', {
       requestId: event.context.requestId,
-      message: (err as Error)?.message,
+      ...failureAttrs(err),
     })
-    return NO_ALERTS
+    return { ...NO_ALERTS, alertsUnavailable: true }
   })
 
   // Also best effort: it only feeds one badge and one optional hourly metric.
   const airQualityPromise = getAirQuality(latKey, lonKey).catch((err) => {
     getLogger('weather').warn('weather.air_quality_failed', {
       requestId: event.context.requestId,
-      status: err?.status,
-      message: (err as Error)?.message,
+      ...failureAttrs(err),
     })
     return null
   })

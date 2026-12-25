@@ -61,3 +61,8 @@ Each line is something that broke and was fixed, and what to check so it doesn't
 - A restart during deploy raced the old process for its port: check process stop and start ordering.
 - An unpinned CI tool version fell back to an old release without the needed command: pin versions in workflows.
 - An edit to `pnpm-workspace.yaml` removed a key and left its list entries orphaned: check the YAML structure after pruning entries.
+- Upstream error messages carried the request URL, so coordinates reached the logs: log the status and error name, never `err.message`, for upstream calls.
+- A failed alerts lookup was cached and shown as "no alerts": keep "unknown" distinct from "none".
+- A slow, older city search replaced newer suggestions, and Enter could pick a result for earlier text: tie results to the request and the text that produced them.
+- City search had no time limit and retried rate-limit responses: every upstream call needs a time budget and must not retry 429s.
+- A network failure told users to check an API key the app doesn't use: keep user-facing errors accurate.

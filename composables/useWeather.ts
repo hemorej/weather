@@ -10,7 +10,7 @@ const CACHE_MAX_STALE = 60 * 60 * 1000
 const LOCATION_KEY = 'weather_location'
 
 /** Bump whenever the cached `WeatherData` shape changes so old entries are ignored and swept. */
-const CACHE_VERSION = 3
+const CACHE_VERSION = 4
 const CACHE_PREFIX = 'weather_cache_'
 const CURRENT_PREFIX = `${CACHE_PREFIX}v${CACHE_VERSION}_`
 
@@ -47,7 +47,8 @@ function sweepCache(): void {
 
 /**
  * Read/write weather data from localStorage. Entries older than the 10-minute
- * TTL come back flagged `stale`: show them, but refresh.
+ * TTL come back flagged `stale`: show them, but refresh. Data whose alerts
+ * lookup failed is stored as already stale, so the next load asks again.
  * Both methods are no-ops during SSR (`import.meta.client` guard).
  */
 export function useWeatherCache() {
@@ -71,7 +72,8 @@ export function useWeatherCache() {
   function set(lat: number, lon: number, data: WeatherData): void {
     if (!import.meta.client) return
     try {
-      const entry: WeatherCache = { timestamp: Date.now(), data }
+      const age = data.current.alertsUnavailable ? CACHE_TTL + 1 : 0
+      const entry: WeatherCache = { timestamp: Date.now() - age, data }
       localStorage.setItem(cacheKey(lat, lon), JSON.stringify(entry))
     } catch {
       // Silently ignore QuotaExceededError — stale cache is not fatal
@@ -79,6 +81,18 @@ export function useWeatherCache() {
   }
 
   return { get, set, sweep: sweepCache }
+}
+
+/**
+ * A failed alerts lookup says nothing about alerts, so carry over the unexpired
+ * ones already known for this place.
+ */
+export function keepKnownAlerts(data: WeatherData, previous?: WeatherData): WeatherData {
+  if (!data.current.alertsUnavailable || !previous) return data
+  const alertDetails = previous.current.alertDetails.filter(a => a.end * 1000 > Date.now())
+  if (!alertDetails.length) return data
+  const { alertText, alertSeverity } = previous.current
+  return { ...data, current: { ...data.current, alertActive: true, alertText, alertSeverity, alertDetails } }
 }
 
 /**
