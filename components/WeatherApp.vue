@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AlertSeverity, GeoLocation, WeatherData, WeatherDaily, WeatherHourly } from '~/types/weather'
-import { useWeatherCache, useLocationStorage, fetchWeatherData } from '~/composables/useWeather'
+import { useWeatherCache, useLocationStorage, fetchWeatherData, keepKnownAlerts } from '~/composables/useWeather'
 import { useGeocoding } from '~/composables/useGeocoding'
 import { useTemperatureColor } from '~/composables/useTemperatureColor'
 import { useDarkMode } from '~/composables/useDarkMode'
@@ -263,7 +263,7 @@ async function loadWeather(loc: GeoLocation) {
   }
 
   try {
-    const data = await fetchWeatherData(loc)
+    const data = keepKnownAlerts(await fetchWeatherData(loc), cached?.data)
     cache.set(loc.lat, loc.lon, data)
     if (id !== loadId) return
     if (cached) {
@@ -276,7 +276,7 @@ async function loadWeather(loc: GeoLocation) {
     // A failed background refresh keeps the stale data on screen.
     if (id !== loadId || cached) return
     const msg = (err as { data?: { message?: string } })?.data?.message
-    error.value = msg ?? 'Failed to load weather. Check your API key and try again.'
+    error.value = msg ?? 'Failed to load weather. Check your connection and try again.'
   } finally {
     if (id === loadId) loading.value = false
   }
@@ -298,6 +298,7 @@ function applyRefresh(data: WeatherData) {
 function openCityEdit() {
   editingCity.value = true
   searchQuery.value = location.value.name
+  cancelSearch()
   searchResults.value = []
   nextTick(() => {
     cityInputEl.value?.focus()
@@ -306,14 +307,28 @@ function openCityEdit() {
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null
+// Bumped whenever a search is superseded, so a slow older response is ignored.
+let searchSeq = 0
+// The text searchResults belongs to; it lags the input during the debounce.
+let resultsQuery = ''
+
+function cancelSearch() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchSeq++
+}
 
 function onCityInput() {
-  if (searchTimer) clearTimeout(searchTimer)
+  cancelSearch()
+  const seq = searchSeq
   const q = searchQuery.value.trim()
   if (q.length < 2) { searchResults.value = []; return }
   searchTimer = setTimeout(async () => {
-    try { searchResults.value = await geo.searchCity(q) }
-    catch { searchResults.value = [] }
+    let results: GeoLocation[] = []
+    try { results = await geo.searchCity(q) }
+    catch { /* no suggestions */ }
+    if (seq !== searchSeq) return
+    searchResults.value = results
+    resultsQuery = q
   }, 300)
 }
 
@@ -335,15 +350,18 @@ async function commitCity(val: string) {
     return
   }
 
-  // Use first dropdown result if available
-  if (searchResults.value.length > 0) {
+  // Use the first dropdown result if it matches what was typed
+  if (searchResults.value.length > 0 && resultsQuery === trimmed) {
     await selectLocation(searchResults.value[0]!)
     return
   }
 
   // Otherwise geocode the typed name
+  cancelSearch()
+  const seq = searchSeq
   try {
     const results = await geo.searchCity(trimmed)
+    if (seq !== searchSeq) return
     if (results.length > 0) {
       await selectLocation(results[0]!)
     } else {
@@ -353,6 +371,7 @@ async function commitCity(val: string) {
       searchResults.value = []
     }
   } catch {
+    if (seq !== searchSeq) return
     editingCity.value = false
     searchQuery.value = ''
     searchResults.value = []
@@ -362,6 +381,7 @@ async function commitCity(val: string) {
 function onCityKey(e: KeyboardEvent) {
   if (e.key === 'Enter') { e.preventDefault(); commitCity(searchQuery.value) }
   else if (e.key === 'Escape') {
+    cancelSearch()
     editingCity.value = false
     searchResults.value = []
     searchQuery.value = ''

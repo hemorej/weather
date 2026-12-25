@@ -32,7 +32,12 @@ export default defineEventHandler(async (event): Promise<GeoLocation[]> => {
 
   try {
     const response = await $fetch<OpenMeteoGeoResponse>(
-      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=5&language=en&format=json`
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=5&language=en&format=json`,
+      {
+        retry: 1,
+        retryStatusCodes: [408, 500, 502, 503, 504], // not 429: retrying only digs deeper into the limit
+        signal: AbortSignal.timeout(5000),
+      },
     )
 
     return (response.results ?? []).map((r) => ({
