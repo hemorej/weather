@@ -21,6 +21,7 @@ export interface WeatherCurrent {
   alertText: string  // 'None' or the alert's short name (from Environment Canada)
   alertSeverity: AlertSeverity  // highest severity among the active alerts (don't-care when !alertActive)
   alertDetails: WeatherAlertDetail[]  // all concurrently active alerts, not just the first
+  alertsUnavailable: boolean // the alerts lookup failed, so alertActive: false doesn't mean there are none
 }
 
 // Normalised from Environment Canada's risk_colour_en (yellow / orange / red).
