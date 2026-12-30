@@ -14,7 +14,7 @@ overrides:
   minimatch@10: ^11.0.1
   seroval: ~1.9.12
   node-forge: 1.7.0
-  tar@7: ^8.1.6
+  tar@7: 8.1.9
 
 importers:
 
@@ -2465,8 +2465,8 @@ packages:
   tar-stream@3.3.0:
     resolution: {integrity: sha512-rQZZfW2Q4YDCFJyP8KFDG+gfMzcOHaMYq0gb9jzH2gsK0P5qXVpu+UoKE1qaZcs3/R6QVkJr2228nlZoM1V5PA==}
 
-  tar@8.1.6:
-    resolution: {integrity: sha512-OVLuLW96E2xmF6Ch6ej2wp8l0weK3i/fqilEyzsk59B3lCIOEXo4UvM4nTJ/Im2n9f+7MnJTzDY3BItdNkt/+Q==}
+  tar@8.1.9:
+    resolution: {integrity: sha512-Plyss5boVYRxjz6MJKWsEvXdCsIHqIheY/E/ZqbNIbsPhh0IBIvfumnSHzjeZT3tNV3k5+37+YR5sGoFi9ZIBg==}
     engines: {node: '>=22'}
 
   teex@1.0.1:
@@ -3293,7 +3293,7 @@ snapshots:
       node-fetch: 2.7.0
       nopt: 8.1.0
       semver: 7.8.6
-      tar: 8.1.6
+      tar: 8.1.9
     transitivePeerDependencies:
       - encoding
       - supports-color
@@ -5611,7 +5611,7 @@ snapshots:
       - bare-buffer
       - react-native-b4a
 
-  tar@8.1.6: {}
+  tar@8.1.9: {}
 
   teex@1.0.1:
     dependencies:
